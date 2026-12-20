@@ -1,0 +1,23 @@
+# Local configuration and credentials
+.env*
+!.env.example
+*.pem
+*.key
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local generated files
+.DS_Store
+chat_flow.md
+
+# Private local knowledge sources
+/knowledge_sources/data/
