@@ -159,3 +159,7 @@ Run `contact/sql/schema.sql` in the Supabase SQL Editor. Messages are private an
 Set `RESEND_API_KEY`, `RESEND_FROM`, and optionally `CONTACT_NOTIFY_EMAIL` in `.env`; if the latter is empty `CONTACT_EMAIL` is used. For production, verify your sender domain in Resend and use an address on that domain as `RESEND_FROM`. Without Resend configuration, messages are saved with `not_configured` and no email is sent. Keep the API key on the server. Do not automatically attach chat history.
 
 Basic anti-spam includes server validation, a honeypot and a per-client limit of five attempts per ten minutes per process. The limit resets on restart, is not shared across workers, and uses the immediate client IP (behind a proxy this can be the proxy IP). Before public deployment use a trusted gateway rate limit and, if needed, server-verified Turnstile. CORS is not access control.
+
+## Deploy to Amazon EC2
+
+For Amazon Linux 2023, GitHub Actions and systemd deployment without Docker, see [deploy/README.md](deploy/README.md).
