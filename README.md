@@ -115,7 +115,7 @@ Set `TABLE_NAME` in the insertion script; use the same table and source ID for u
 
 ## Chat API
 
-The assistant uses the knowledge base for personal questions and suggests email or the contact form when information is unavailable. Configure the public contact address with `CONTACT_EMAIL`. The general and contact routes handle other conversation and contact requests.
+The assistant uses the knowledge base for personal questions and suggests email or the contact form when information is unavailable. Configure the public contact address with `CONTACT_EMAIL`. Gemini function calling selects from three read-only tools: knowledge search, contact options, and resume access. LangGraph executes the selected tools once each and generates one response; a request can select multiple tools. Greetings and unrelated conversation do not require a tool. This is a bounded, single-selection workflow, not an open-ended agent loop.
 
 The non-streaming endpoint accepts client-provided history:
 
@@ -153,7 +153,7 @@ curl -N -X POST http://127.0.0.1:8000/api/chat/stream \
 
 ## Resume download action
 
-When a visitor explicitly asks to view or download Yue's resume or CV, the router sets a separate `wants_resume` flag. A question asking only about her experience continues to use personal retrieval without a download action; a combined question can receive a grounded answer and a download action. Recent conversation history helps resolve clear follow-ups. Classification uses an LLM and is not guaranteed to be perfect.
+When a visitor explicitly asks to view or download Yue's resume or CV, the model may select the resume tool, which returns a download action. A question asking only about her experience continues to use personal retrieval without a download action; a combined question can receive a grounded answer and a download action. Recent conversation history helps resolve clear follow-ups. Tool selection uses an LLM and is not guaranteed to be perfect. The public `intent` field remains for compatibility: personal takes precedence over contact, then general.
 
 After the answer completes, the streaming endpoint emits `event: action` with `{"type":"download_resume"}` before `done`. It does not include a file URL, and no file is downloaded automatically. The frontend should render a link or button using a known, published resume PDF URL. Keep the publicly shared PDF separate from the private Markdown knowledge source; update each when appropriate. Ordinary contact actions remain unchanged and can appear in the same response.
 

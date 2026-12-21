@@ -8,8 +8,8 @@ from knowledge_sources.supabase import DatabaseError
 
 
 class ContactLLM:
-    def generate(self, prompt, instruction, *, purpose='answer'):
-        return json.dumps({'intent': 'contact', 'wants_resume': False}) if purpose == 'routing' else 'You can leave a message.'
+    def generate(self, prompt, instruction, *, purpose='answer', tools=None):
+        return [{'type': 'function_call', 'name': 'get_contact_options', 'arguments': {}}] if tools is not None else 'You can leave a message.'
     def stream_answer(self, prompt, instruction, on_delta):
         on_delta('You can leave a message.')
         return 'You can leave a message.'

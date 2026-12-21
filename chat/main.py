@@ -53,13 +53,6 @@ class ChatResponse(BaseModel):
     actions: list[dict[str, str]] | None = None
 
 
-def response_actions(result):
-    actions = [result['action']] if result.get('action') else []
-    if result.get('wants_resume'):
-        actions.append({'type': 'download_resume'})
-    return actions
-
-
 @app.get('/health')
 def health():
     return {'status': 'ok'}
@@ -70,7 +63,7 @@ def chat(request: ChatRequest, http_request: Request):
     enforce_rate_limit(http_request, 'chat')
     try:
         result = graph.invoke({'message': request.message, 'history': [item.model_dump() for item in request.history]})
-        actions = response_actions(result)
+        actions = result.get('actions', [])
         return ChatResponse(answer=result['answer'], intent=result['intent'], sources=result.get('sources', []), action=actions[0] if actions else None, actions=actions if len(actions) > 1 else None)
     except ProviderError as exc:
         logger.exception('Chat request failed: provider error')
@@ -128,7 +121,7 @@ def stream_chat(request: StreamRequest, http_request: Request):
             store.finish(session_id, turn)
             finished = True
             publish('sources', {'sources': result.get('sources', [])})
-            for action in response_actions(result):
+            for action in result.get('actions', []):
                 publish('action', action)
             publish('done', {'session_id': session_id, 'intent': result['intent']})
         except ProviderError as exc:

@@ -46,7 +46,7 @@ class Gemini:
         self.inactive = {}
         self.lock = threading.Lock()
 
-    def generate(self, prompt, instruction, *, purpose='answer'):
+    def generate(self, prompt, instruction, *, purpose='answer', tools=None):
         if purpose not in ('routing', 'answer'):
             raise ValueError('Invalid model purpose.')
         model = setting('GEMINI_ROUTING_MODEL' if purpose == 'routing' else 'GEMINI_ANSWER_MODEL', 'gemini-3.1-flash-lite') or 'gemini-3.1-flash-lite'
@@ -61,10 +61,13 @@ class Gemini:
                     continue
             for attempt in range(MAX_503_RETRIES + 1):
                 try:
-                    response = httpx.post('https://generativelanguage.googleapis.com/v1beta/interactions', headers={'x-goog-api-key': key}, json={
+                    payload = {
                         'model': model, 'input': prompt,
                         'system_instruction': instruction, 'generation_config': {'temperature': 0.3, 'max_output_tokens': 1000, 'thinking_level': 'low'}, 'store': False,
-                    }, timeout=45)
+                    }
+                    if tools is not None:
+                        payload['tools'] = tools
+                    response = httpx.post('https://generativelanguage.googleapis.com/v1beta/interactions', headers={'x-goog-api-key': key}, json=payload, timeout=45)
                 except httpx.HTTPError as exc:
                     raise ProviderError('Gemini is unavailable.', 'connection') from exc
                 if response.status_code != 503 or attempt == MAX_503_RETRIES:
@@ -83,6 +86,11 @@ class Gemini:
                 result = response.json()
                 if result.get('status') == 'incomplete':
                     raise ProviderError('Gemini response was incomplete.', 'incomplete')
+                if tools is not None:
+                    steps = result.get('steps', [])
+                    if not isinstance(steps, list) or any(not isinstance(step, dict) for step in steps):
+                        raise ProviderError('Gemini returned invalid tool steps.')
+                    return [step for step in steps if step.get('type') == 'function_call']
                 answer = result.get('output_text') or '\n'.join(item['text'] for step in result.get('steps', []) if step.get('type') == 'model_output' for item in step.get('content', []) if item.get('type') == 'text' and item.get('text'))
             except (ValueError, KeyError, TypeError) as exc:
                 raise ProviderError('Gemini returned an invalid response.') from exc
