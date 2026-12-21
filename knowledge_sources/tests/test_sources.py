@@ -73,7 +73,7 @@ class DimensionConfigTests(unittest.TestCase):
 class MultiTableTests(unittest.TestCase):
     def test_query_merges_and_ranks_registered_tables(self):
         from knowledge_sources.knowledge import documents
-        with patch.dict(os.environ, {'KNOWLEDGE_BACKEND': 'supabase', 'KNOWLEDGE_TABLES': 'knowledge_documents,knowledge_projects'}), patch('knowledge_sources.knowledge.embed', return_value=[0.1]), patch('knowledge_sources.knowledge.request', side_effect=[[{'name': 'a', 'similarity': 0.2}], [{'name': 'b', 'similarity': 0.9}]]) as rpc:
+        with patch.dict(os.environ, {'KNOWLEDGE_BACKEND': 'supabase', 'KNOWLEDGE_TABLES': 'knowledge_documents,knowledge_projects', 'KNOWLEDGE_SEARCH_MODE': 'vector'}), patch('knowledge_sources.knowledge.embed', return_value=[0.1]), patch('knowledge_sources.knowledge.request', side_effect=[[{'name': 'a', 'similarity': 0.2}], [{'name': 'b', 'similarity': 0.9}]]) as rpc:
             result = documents('test')
         self.assertEqual([item['name'] for item in result], ['b', 'a'])
         self.assertEqual([c.kwargs['json']['p_table_name'] for c in rpc.call_args_list], ['knowledge_documents', 'knowledge_projects'])

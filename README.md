@@ -33,7 +33,7 @@ uvicorn chat.main:app --reload --port 8000
 
 Set `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `ALLOWED_ORIGINS` in `.env` as needed. The Gemini key is used for chat and embeddings; numbered backup keys are supported. The legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted, but `SUPABASE_SECRET_KEY` takes precedence. Keep `.env` private and out of Git.
 
-Chat requests try the next key on HTTP 401, 403, or 429. A key receiving HTTP 429 is put on a 24-hour cooldown for that model in the current process. Set `KNOWLEDGE_BACKEND=local` to read local Markdown without a database, or `KNOWLEDGE_BACKEND=supabase` to use vector search.
+Chat requests try the next key on HTTP 401, 403, or 429. A key receiving HTTP 429 is put on a 24-hour cooldown for that model in the current process. Set `KNOWLEDGE_BACKEND=local` to read local Markdown without a database, or `KNOWLEDGE_BACKEND=supabase` to use vector or hybrid search.
 
 ## Supabase schema and migration
 
@@ -44,6 +44,14 @@ Run `knowledge_sources/sql/schema.sql` in the Supabase SQL Editor. It requires p
 - `knowledge_documents`: one row per `##` section, with `name`, `section`, `content`, embedding, and version association.
 
 If the original whole-file `knowledge_documents` table exists, the script renames it to `knowledge_documents_legacy` and creates the new table. Old data is retained but not imported automatically; import the Markdown files with the scripts below. Do not create a conflicting legacy table. Test database changes in a test project first. The tables use RLS, and the RPC functions are restricted to the backend service role.
+
+## Hybrid knowledge search
+
+Supabase hybrid mode combines Gemini vector search with PostgreSQL English full-text keyword search and uses reciprocal rank fusion (RRF) to rank the combined results. This is PostgreSQL `ts_rank_cd`, not BM25. Both searches include only active sources from registered tables using the configured embedding model. Results are merged globally across tables; up to 20 candidates per method and table are considered, with up to eight final sections sent to the assistant. If the query contains only English stop words, keyword search returns no candidates and vector results remain available. English stemming is used; Chinese word segmentation and some technical tokens such as `C++` are limited, although vector search remains available.
+
+For an **existing** database, first run `knowledge_sources/sql/add_hybrid_search.sql` in the Supabase SQL Editor. It adds a keyword RPC and GIN indexes to registered knowledge tables without changing or re-embedding existing source data. The migration can be run again to add indexes for newly registered tables. For a **new** database, `knowledge_sources/sql/schema.sql` already includes the same function and index setup. The migration creates indexes in a transaction, which can briefly lock writes to those tables; plan the migration accordingly.
+
+Deploy the updated application with `KNOWLEDGE_SEARCH_MODE=vector` first. After the migration is successful, set `KNOWLEDGE_SEARCH_MODE=hybrid` in `.env` and restart; for EC2 use `bash deploy/sync-env.sh`. The mode defaults to `vector` when unset, so existing deployments continue using the old RPC until explicitly changed. To roll back, set the mode to `vector` and restart; the database migration need not be reversed. The `local` backend continues to load local documents directly and does not use hybrid ranking. If the keyword RPC is unavailable in hybrid mode, the request fails instead of silently falling back to vector search.
 
 ## Markdown format
 
@@ -103,7 +111,7 @@ insert into public.knowledge_tables(name) values ('knowledge_projects');
 commit;
 ```
 
-Set `TABLE_NAME` in the insertion script; use the same table and source ID for updates. All tables share the version tables, so source IDs must be globally unique. Existing sources cannot be moved to a different table by changing the variable. Configure retrieval tables in `.env`, for example `KNOWLEDGE_TABLES=knowledge_documents,knowledge_projects`; results are combined across tables. Configuration changes do not create tables or move data.
+Set `TABLE_NAME` in the insertion script; use the same table and source ID for updates. All tables share the version tables, so source IDs must be globally unique. Existing sources cannot be moved to a different table by changing the variable. Configure retrieval tables in `.env`, for example `KNOWLEDGE_TABLES=knowledge_documents,knowledge_projects`; results are combined across tables. Configuration changes do not create tables or move data. After registering a new table, rerun `knowledge_sources/sql/add_hybrid_search.sql` to create its full-text index.
 
 ## Chat API
 
