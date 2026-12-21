@@ -130,6 +130,33 @@ class StreamTests(unittest.TestCase):
             self.assertIn('Hello there', llm.calls[-1][0])
             self.assertIn('Hi', llm.calls[-1][0])
 
+    def test_completed_turn_does_not_unlock_a_followup_request(self):
+        from chat.session_store import SessionStore
+
+        class InterleavedStore(SessionStore):
+            def __init__(self):
+                super().__init__()
+                self.started_followup = False
+
+            def finish(self, session_id, turn=None):
+                super().finish(session_id, turn)
+                if turn is not None and not self.started_followup:
+                    self.started_followup = True
+                    self.begin(session_id)
+
+        class ResultGraph:
+            def invoke(self, state, config):
+                return {'answer': 'Hello', 'intent': 'general', 'sources': []}
+
+        store = InterleavedStore()
+        with patch.object(main, 'graph', ResultGraph()), patch('chat.session_store.store', store):
+            response = TestClient(main.app).post('/api/chat/stream', json={'message': 'Hi'})
+        self.assertIn('event: done', response.text)
+        session_id = next(iter(store._sessions))
+        with self.assertRaises(RuntimeError):
+            store.begin(session_id)
+        store.finish(session_id)
+
     def test_store_retains_only_four_completed_turns(self):
         from chat.session_store import SessionStore
         store = SessionStore()

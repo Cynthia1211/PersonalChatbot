@@ -69,8 +69,6 @@ def chat(request: ChatRequest):
         raise HTTPException(status_code=503, detail='The chat service is temporarily unavailable. Please try again later.') from exc
 
 
-#uvicorn chat.main:app --reload --port 8000
-
 class StreamRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     message: str = Field(min_length=1, max_length=2000)
@@ -108,6 +106,7 @@ def stream_chat(request: StreamRequest):
 
     def run():
         turn = None
+        finished = False
         try:
             result = graph.invoke({'message': request.message, 'history': history}, config={'configurable': {
                 'progress': lambda stage: publish('status', {'stage': stage}),
@@ -115,7 +114,7 @@ def stream_chat(request: StreamRequest):
             }})
             turn = {'query': request.message, 'answer': result['answer'], 'sources': result.get('sources', [])}
             store.finish(session_id, turn)
-            turn = None
+            finished = True
             publish('sources', {'sources': result.get('sources', [])})
             if result.get('action'):
                 publish('action', result['action'])
@@ -127,7 +126,8 @@ def stream_chat(request: StreamRequest):
             logger.exception('Streaming chat failed')
             publish('error', {'message': 'The chat service is temporarily unavailable. Please try again later.'})
         finally:
-            store.finish(session_id, turn)
+            if not finished:
+                store.finish(session_id)
             events.put(None)
 
     def stream():

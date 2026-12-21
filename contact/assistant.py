@@ -1,5 +1,5 @@
 import json
-from chat.answer_generator import ASSISTANT
+from chat.answer_generator import ASSISTANT, generate_answer
 from chat.config import setting
 
 
@@ -12,4 +12,4 @@ def contact_answer(llm, message, history, on_delta=None):
         'Do not ask whether to open the form, describe its fields or mention chat history. '
         'Do not create links, buttons, or bracketed placeholders in your text, and never claim a message has been sent.'
     )
-    return llm.stream_answer(prompt, instruction, on_delta) if on_delta else llm.generate(prompt, instruction)
+    return generate_answer(llm, prompt, instruction, on_delta)

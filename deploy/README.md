@@ -122,7 +122,7 @@ The role's SSM command permission allows commands to execute as root on that ins
 
 ## 6. Deploy and verify
 
-After the one-time AWS setup and SSM registration, push the workflow and deployment files to `main` or run the workflow manually on `main`. Pull requests run tests only; pushes and manual runs on `main` test then deploy. Do not push the workflow before the server and secrets are ready unless an expected failed deployment is acceptable.
+After the one-time AWS setup and SSM registration, push the workflow and deployment files to `main` or run the workflow manually on `main`. Pull requests run tests only; pushes and manual runs on `main` test then deploy. Complete the AWS role setup and SSM registration before triggering a deployment.
 
 The workflow and EC2 download a public commit archive; `.env` and ignored local knowledge data are not included. Both sides verify the archive digest before running the deployment script. Each deployment creates a release directory under `/opt/personal-chatbot/releases`. Old releases are retained for rollback and consume disk; inspect disk usage and clean up old releases carefully when needed.
 
