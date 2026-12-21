@@ -32,6 +32,9 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: personal-chatbot-ec2
       cancel-in-progress: false
@@ -49,31 +52,16 @@ jobs:
             echo 'Skipping an older main commit.'
             echo 'current=false' >> "$GITHUB_OUTPUT"
           fi
-      - name: Deploy the tested commit
+      - name: Obtain temporary AWS credentials
         if: steps.fresh.outputs.current == 'true'
-        shell: bash
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::416338380451:role/personal-chatbot-github-deploy
+          aws-region: us-east-2
+          allowed-account-ids: '416338380451'
+      - name: Deploy the tested commit through SSM
+        if: steps.fresh.outputs.current == 'true'
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
-          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          : "${EC2_HOST:?Missing EC2_HOST secret}"
-          : "${EC2_USER:?Missing EC2_USER secret}"
-          : "${EC2_SSH_PRIVATE_KEY:?Missing EC2_SSH_PRIVATE_KEY secret}"
-          : "${EC2_KNOWN_HOSTS:?Missing EC2_KNOWN_HOSTS secret}"
-          [[ "$EC2_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo 'Invalid EC2_HOST'; exit 1; }
-          [[ "$EC2_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo 'Invalid EC2_USER'; exit 1; }
-          release_id="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          [[ "$release_id" =~ ^[a-f0-9]{40}-[0-9]+-[0-9]+$ ]] || exit 1
-          umask 077
-          mkdir -p "$HOME/.ssh"
-          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
-          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
-          git archive --format=tar.gz --output="$RUNNER_TEMP/release.tar.gz" "$GITHUB_SHA"
-          ssh_options=(-i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
-          target="${EC2_USER}@${EC2_HOST}"
-          ssh "${ssh_options[@]}" "$target" "mkdir -p /opt/personal-chatbot/incoming && cat > /opt/personal-chatbot/incoming/${release_id}.tar.gz" < "$RUNNER_TEMP/release.tar.gz"
-          ssh "${ssh_options[@]}" "$target" "bash -s -- ${release_id}" < deploy/deploy-ec2.sh
+          EC2_INSTANCE_ID: i-0b9fab682afcc0c89
+          AWS_REGION: us-east-2
+        run: bash deploy/ssm-deploy.sh

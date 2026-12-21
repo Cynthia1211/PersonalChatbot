@@ -1,13 +1,13 @@
 # Amazon Linux 2023 deployment
 
-This deployment runs Python directly on EC2 with a virtual environment and systemd. No Docker, image registry, or ECS is used. GitHub Actions runs tests, packages the committed files, uploads them over SSH, installs dependencies in a new release, switches a symlink, and restarts the service. A failed restart or `/health` check attempts to restore the previous release. Deployments restart the process, so in-memory chat history and local rate-limit state are lost.
+This deployment runs Python directly on EC2 with a virtual environment and systemd. No Docker, image registry, or ECS is used. GitHub Actions tests the commit, assumes an AWS role through OIDC, and uses Systems Manager to deploy the verified public GitHub archive. EC2 installs dependencies in a new release, switches a symlink, and restarts the service. A failed restart or `/health` check attempts to restore the previous release. Deployments restart the process, so in-memory chat history and local rate-limit state are lost.
 
 ## 1. Launch EC2
 
 - Choose Amazon Linux 2023 **standard** AMI (not minimal), with a supported x86_64 or arm64 instance. Start with at least 1 GiB RAM and enough EBS space for several Python virtual environments; confirm actual memory and cost in AWS.
 - Create/download an EC2 admin key pair and keep its `.pem` private. The default SSH user is `ec2-user`.
 - Attach an Elastic IP for a stable address. EC2, EBS, public IPv4, network and other resources can incur charges; verify your account's current allowances and estimated charges.
-- Security group: allow TCP 80 and 443 from the internet for HTTPS. Port 8000 must not be exposed publicly. Allow SSH from your IP for setup. GitHub-hosted Actions runners have changing public IPs: a rule limited to your home IP will **not** allow this SSH-based workflow. To use it you must arrange SSH access for the runners; opening port 22 publicly broadens exposure and should only be done with key-only login and a dedicated deployment user. For a private deployment path consider SSM or a self-hosted runner instead; this repository does not configure those alternatives.
+- Security group: allow TCP 80 and 443 from the internet for HTTPS. Do not expose port 8000. SSH can remain restricted to your IP for manual administration and environment synchronization; GitHub Actions uses SSM rather than SSH.
 
 ## 2. DNS in Alibaba Cloud
 
@@ -99,62 +99,32 @@ sudo nano /etc/personal-chatbot.env
 
 Systemd reads this file at service startup; after changing it, run `sudo systemctl restart personal-chatbot.service` (this resets in-memory chat sessions).
 
+To manually replace the server environment with your local `.env`, run this from the project directory on your own computer:
+
+```bash
+bash deploy/sync-env.sh
+```
+
+The script displays the destination and asks for confirmation. It verifies the server's pinned SSH host-key fingerprint, transfers the file over SSH, installs it as root-only, restarts the service, and checks `/health`. On a failed restart or health check it attempts to restore the previous environment. It replaces the complete server file, so keep production values such as `KNOWLEDGE_BACKEND=supabase` and the production `ALLOWED_ORIGINS` in the local `.env`. This check confirms only that the service is running; it does not validate Gemini, Supabase, or Resend credentials. The restart clears in-memory sessions. The script is not run automatically by GitHub Actions. If your instance, key, or IP changes, update the variables and independently verify the new host fingerprint at the top of the script.
+
+
 ## 4. Configure HTTPS
 
 On this EC2 instance, Caddy was installed from the official Linux x86_64 static binary, with the official Caddy systemd unit. Its configuration is `/etc/caddy/Caddyfile`, matching `deploy/Caddyfile`. Validate updates with `sudo caddy validate --config /etc/caddy/Caddyfile` and reload with `sudo systemctl reload caddy`. Static installations do not receive operating system package updates automatically; monitor Caddy security releases and update the binary. See https://caddyserver.com/docs/install#static-binaries.
 
 Caddy needs the DNS record pointing to EC2 and inbound TCP 80/443 to obtain and renew a public certificate. It listens publicly and reverse-proxies to `127.0.0.1:8000`; Uvicorn is not exposed directly. Verify SSE remains incremental through the proxy. Do not replace an existing Caddy configuration blindly.
 
-## 5. GitHub Actions SSH key and secrets
+## 5. Configure GitHub OIDC and Systems Manager
 
-Use a dedicated deploy SSH key, not the EC2 admin key. Generate an Ed25519 key on your own computer; add only its **public** key to `/home/chatdeploy/.ssh/authorized_keys` on EC2 with correct ownership and permissions. The private key must be available to the headless workflow and is stored only in GitHub Actions Secrets. Treat this key as sensitive: whoever has it can deploy code as the service user.
+`deploy/setup-aws-cloudshell.sh` is a one-time setup script for the existing instance and AWS account. Review it before running it in AWS CloudShell under account `416338380451`. It creates or reuses the GitHub OIDC provider, creates the GitHub deployment role with an immutable repository-ID and `main` branch trust condition, gives it permission to send `AWS-RunShellScript` to the specified EC2 instance, creates an EC2 role with `AmazonSSMManagedInstanceCore`, and associates its instance profile. The script stops if the chosen roles or instance profile already exist or the instance already has a profile; resolve existing resources before retrying. If setup fails midway, inspect the resources already created before rerunning.
 
-For example, on your computer create a dedicated key with an empty passphrase (the unattended workflow cannot enter a passphrase):
-
-```bash
-ssh-keygen -t ed25519 -f ~/.ssh/personal-chatbot-deploy -C personal-chatbot-deploy
-scp -i /path/to/ec2-admin.pem ~/.ssh/personal-chatbot-deploy.pub ec2-user@EC2_PUBLIC_IP:/tmp/personal-chatbot-deploy.pub
-```
-
-On EC2, install its public key:
-
-```bash
-sudo install -d -o chatdeploy -g chatdeploy -m 700 /home/chatdeploy/.ssh
-sudo sh -c 'cat /tmp/personal-chatbot-deploy.pub >> /home/chatdeploy/.ssh/authorized_keys'
-sudo chown chatdeploy:chatdeploy /home/chatdeploy/.ssh/authorized_keys
-sudo chmod 600 /home/chatdeploy/.ssh/authorized_keys
-rm /tmp/personal-chatbot-deploy.pub
-```
-
-Test `ssh -i ~/.ssh/personal-chatbot-deploy chatdeploy@EC2_PUBLIC_IP` from your computer while its IP is allowed by the security group. Keep the admin key separate.
-
-Before configuring `EC2_KNOWN_HOSTS`, verify the server's SSH host-key fingerprint through a trusted EC2 console/session. The value must be a complete OpenSSH known_hosts line for the exact `EC2_HOST` used below. Do not trust unverified `ssh-keyscan` output; SSH host-key checking stays enabled.
-
-For instance, compare the fingerprint shown on EC2 by `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` with the fingerprint of a locally collected line:
-
-```bash
-ssh-keyscan -t ed25519 EC2_PUBLIC_IP > /tmp/personal-chatbot-known-hosts
-ssh-keygen -lf /tmp/personal-chatbot-known-hosts
-```
-
-Only after matching the fingerprints, use the entire contents of that file as `EC2_KNOWN_HOSTS`. On macOS, `pbcopy < /tmp/personal-chatbot-known-hosts` copies it. Similarly, `pbcopy < ~/.ssh/personal-chatbot-deploy` copies the private key for the GitHub secret; do not paste it in chat.
-
-In the repository's **Settings → Secrets and variables → Actions**, add:
-
-| Secret | Value |
-| --- | --- |
-| `EC2_HOST` | Elastic IP or DNS name reachable by GitHub Actions |
-| `EC2_USER` | `chatdeploy` |
-| `EC2_SSH_PRIVATE_KEY` | Complete dedicated deploy private key |
-| `EC2_KNOWN_HOSTS` | Verified complete known_hosts line for EC2_HOST |
-
-Never put your API keys in these SSH secrets; the application reads them from the server environment file. If using a private repository, GitHub Actions still uploads the checked-out commit and EC2 needs no GitHub access token.
+The role's SSM command permission allows commands to execute as root on that instance. Restrict who can modify or push to the trusted GitHub branch. The GitHub workflow uses short-lived OIDC credentials and needs no AWS access keys or SSH secrets. EC2 needs outbound HTTPS to reach SSM, GitHub and PyPI. The deployment downloads a public, commit-specific GitHub archive and checks it against the digest computed by the runner. A private repository needs a different authenticated artifact source.
 
 ## 6. Deploy and verify
 
-After the one-time setup, push the workflow and deployment files to `main` or run the workflow manually on `main`. Pull requests run tests only; pushes and manual runs on `main` test then deploy. Do not push the workflow before the server and secrets are ready unless an expected failed deployment is acceptable.
+After the one-time AWS setup and SSM registration, push the workflow and deployment files to `main` or run the workflow manually on `main`. Pull requests run tests only; pushes and manual runs on `main` test then deploy. Do not push the workflow before the server and secrets are ready unless an expected failed deployment is acceptable.
 
-The workflow uploads a `git archive` of tracked files; `.env` and the ignored local knowledge data are not included. Each deployment creates a release directory under `/opt/personal-chatbot/releases`. Old releases are retained for rollback and consume disk; inspect disk usage and clean up old releases carefully when needed.
+The workflow and EC2 download a public commit archive; `.env` and ignored local knowledge data are not included. Both sides verify the archive digest before running the deployment script. Each deployment creates a release directory under `/opt/personal-chatbot/releases`. Old releases are retained for rollback and consume disk; inspect disk usage and clean up old releases carefully when needed.
 
 Verify:
 
@@ -176,4 +146,4 @@ Set the frontend endpoint to `https://api.yuezhang.site/api/chat/stream`, and us
 - Chat history lives in one process and is lost on restart/deploy; run a single worker. The app's in-memory contact rate limit also resets on restart. For production-grade continuity or multiple workers, use shared storage and gateway rate limiting.
 - GitHub Actions `/health` deployment check does not test external dependencies or guarantee semantic correctness. No zero-downtime deployment is provided.
 - The workflow installs unpinned dependencies on GitHub and EC2 at different times; exact transitive versions may differ. Add a lock file for reproducible releases.
-- Each deploy needs an SSH connection. A GitHub-hosted runner has no stable source IP; do not assume that allowing only your home IP works.
+- OIDC and SSM must be configured before this workflow can deploy; the EC2 instance must remain registered as an SSM managed node. Changing the GitHub repository visibility to private requires another artifact source.

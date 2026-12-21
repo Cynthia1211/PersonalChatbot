@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs as chatdeploy on Amazon Linux 2023, invoked by GitHub Actions over SSH.
+# Runs as chatdeploy on Amazon Linux 2023, invoked by Systems Manager.
 set -Eeuo pipefail
 umask 077
 release_id="${1:?Missing release ID}"
