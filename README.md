@@ -33,7 +33,7 @@ uvicorn chat.main:app --reload --port 8000
 
 Set `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `ALLOWED_ORIGINS` in `.env` as needed. The Gemini key is used for chat and embeddings; numbered backup keys are supported. The legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted, but `SUPABASE_SECRET_KEY` takes precedence. Keep `.env` private and out of Git.
 
-Chat requests try the next key on HTTP 401, 403, or 429. A key receiving HTTP 429 is put on a 24-hour cooldown for that model in the current process. Set `KNOWLEDGE_BACKEND=local` to read local Markdown without a database, or `KNOWLEDGE_BACKEND=supabase` to use vector or hybrid search.
+Chat requests try the next key on HTTP 401, 403, or 429. A key receiving HTTP 429 is put on a 24-hour cooldown for that model in the current process. HTTP 503 is retried up to twice with short backoff on the same key; it does not trigger the quota cooldown. Streaming requests retry an initial HTTP 503 before reading answer text, and never replay a partial answer. Set `KNOWLEDGE_BACKEND=local` to read local Markdown without a database, or `KNOWLEDGE_BACKEND=supabase` to use vector or hybrid search.
 
 ## Supabase schema and migration
 
