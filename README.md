@@ -125,7 +125,7 @@ curl -X POST http://localhost:8000/api/chat \
   -d '{"message":"What has Cynthia built?", "history":[]}'
 ```
 
-It returns `answer`, `intent`, and `sources`; a contact response may also include `action`. History accepts up to eight messages (four turns), each with `role`, `content`, and optional `sources` containing only `name` and `section`. Sources are retrieved candidates, not verified citations; do not send source text in history. API documentation is available at `/docs`. Render responses as text. `ALLOWED_ORIGINS` controls CORS but does not prevent direct API access.
+It returns `answer`, `intent`, and `sources`; a response may also include `action`. If both contact and resume actions apply, `action` remains the contact action for compatibility and `actions` contains the complete list; clients should prefer `actions` when present. History accepts up to eight messages (four turns), each with `role`, `content`, and optional `sources` containing only `name` and `section`. Sources are retrieved candidates, not verified citations; do not send source text in history. API documentation is available at `/docs`. Render responses as text. `ALLOWED_ORIGINS` controls CORS but does not prevent direct API access.
 
 ## Streaming chat
 
@@ -139,7 +139,7 @@ The response uses server-sent events (SSE):
 - `status`: a `stage` of `routing`, `retrieving`, or `answering`.
 - `answer`: a `text` delta; append these deltas to display the answer.
 - `sources`: retrieved name/section candidates, not verified citations.
-- `action`: optional `{"type":"open_contact_form"}` for contact requests.
+- `action`: zero or more events: `{"type":"open_contact_form"}` for contact requests and `{"type":"download_resume"}` for explicit requests to view or download Yue’s resume or CV. A single response can emit both; handle each event independently.
 - `done`: `session_id` and `intent` when the turn completes.
 - `error`: a `message` if the turn fails; partial answer text may already have been sent and the turn is not saved.
 
@@ -150,6 +150,12 @@ curl -N -X POST http://127.0.0.1:8000/api/chat/stream \
   -H 'Content-Type: application/json' \
   -d '{"message":"What projects has Yue Zhang built?"}'
 ```
+
+## Resume download action
+
+When a visitor explicitly asks to view or download Yue's resume or CV, the router sets a separate `wants_resume` flag. A question asking only about her experience continues to use personal retrieval without a download action; a combined question can receive a grounded answer and a download action. Recent conversation history helps resolve clear follow-ups. Classification uses an LLM and is not guaranteed to be perfect.
+
+After the answer completes, the streaming endpoint emits `event: action` with `{"type":"download_resume"}` before `done`. It does not include a file URL, and no file is downloaded automatically. The frontend should render a link or button using a known, published resume PDF URL. Keep the publicly shared PDF separate from the private Markdown knowledge source; update each when appropriate. Ordinary contact actions remain unchanged and can appear in the same response.
 
 ## Contact messages
 

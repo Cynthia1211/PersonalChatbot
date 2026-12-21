@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -8,7 +9,7 @@ from knowledge_sources.supabase import DatabaseError
 
 class ContactLLM:
     def generate(self, prompt, instruction, *, purpose='answer'):
-        return 'contact' if purpose == 'routing' else 'You can leave a message.'
+        return json.dumps({'intent': 'contact', 'wants_resume': False}) if purpose == 'routing' else 'You can leave a message.'
     def stream_answer(self, prompt, instruction, on_delta):
         on_delta('You can leave a message.')
         return 'You can leave a message.'

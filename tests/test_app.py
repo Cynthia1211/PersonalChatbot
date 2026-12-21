@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -25,7 +26,7 @@ class FakeLLM:
 
     def generate(self, prompt, instruction, *, purpose='answer'):
         self.calls.append((prompt, instruction))
-        return self.route if len(self.calls) == 1 else 'Test answer'
+        return json.dumps({'intent': self.route, 'wants_resume': False}) if purpose == 'routing' else 'Test answer'
 
 
 class GraphTests(unittest.TestCase):
@@ -118,7 +119,7 @@ class StreamTests(unittest.TestCase):
         class StreamLLM(FakeLLM):
             def generate(self, prompt, instruction, *, purpose='answer'):
                 self.calls.append((prompt, instruction))
-                return 'general'
+                return json.dumps({'intent': 'general', 'wants_resume': False})
             def stream_answer(self, prompt, instruction, on_delta):
                 self.calls.append((prompt, instruction))
                 on_delta('Hello ')

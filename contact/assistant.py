@@ -1,9 +1,9 @@
 import json
-from chat.answer_generator import ASSISTANT, generate_answer
+from chat.answer_generator import ASSISTANT, RESUME_INSTRUCTION, generate_answer
 from chat.config import setting
 
 
-def contact_answer(llm, message, history, on_delta=None):
+def contact_answer(llm, message, history, on_delta=None, *, wants_resume=False):
     prompt = json.dumps({'message': message, 'history': history, 'contact_email': setting('CONTACT_EMAIL', 'yue.cynthia.zhang@gmail.com')}, ensure_ascii=False)
     instruction = ASSISTANT + (
         ' The visitor wants to contact Yue Zhang. In one or two short sentences, first give the supplied contact_email if it is nonempty, '
@@ -12,4 +12,6 @@ def contact_answer(llm, message, history, on_delta=None):
         'Do not ask whether to open the form, describe its fields or mention chat history. '
         'Do not create links, buttons, or bracketed placeholders in your text, and never claim a message has been sent.'
     )
+    if wants_resume:
+        instruction += RESUME_INSTRUCTION
     return generate_answer(llm, prompt, instruction, on_delta)

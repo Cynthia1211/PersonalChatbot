@@ -15,13 +15,14 @@ class State(TypedDict, total=False):
     answer: str
     sources: list[dict[str, str]]
     action: dict[str, str]
+    wants_resume: bool
 
 
 def build_graph(llm):
     def route(state, config: RunnableConfig):
         options = config.get('configurable', {})
         if options.get('progress'): options['progress']('routing')
-        return {'intent': classify(llm, state['message'], state.get('history', []))}
+        return classify(llm, state['message'], state.get('history', []))
 
     def personal(state, config: RunnableConfig):
         options = config.get('configurable', {})
@@ -29,17 +30,17 @@ def build_graph(llm):
         history = state.get('history', [])
         chunks = build_chunks(state['message'], history)
         if options.get('progress'): options['progress']('answering')
-        return {'answer': personal_answer(llm, state['message'], history, build_context(chunks), options.get('answer_delta')), 'sources': source_metadata(chunks)}
+        return {'answer': personal_answer(llm, state['message'], history, build_context(chunks), options.get('answer_delta'), wants_resume=state.get('wants_resume', False)), 'sources': source_metadata(chunks)}
 
     def general(state, config: RunnableConfig):
         options = config.get('configurable', {})
         if options.get('progress'): options['progress']('answering')
-        return {'answer': general_answer(llm, state['message'], state.get('history', []), options.get('answer_delta')), 'sources': []}
+        return {'answer': general_answer(llm, state['message'], state.get('history', []), options.get('answer_delta'), wants_resume=state.get('wants_resume', False)), 'sources': []}
 
     def contact(state, config: RunnableConfig):
         options = config.get('configurable', {})
         if options.get('progress'): options['progress']('answering')
-        answer = contact_answer(llm, state['message'], state.get('history', []), options.get('answer_delta'))
+        answer = contact_answer(llm, state['message'], state.get('history', []), options.get('answer_delta'), wants_resume=state.get('wants_resume', False))
         return {'answer': answer, 'sources': [], 'action': {'type': 'open_contact_form'}}
 
     graph = StateGraph(State)

@@ -50,6 +50,14 @@ class ChatResponse(BaseModel):
     intent: Literal['personal', 'general', 'contact']
     sources: list[Source] = Field(default_factory=list)
     action: dict[str, str] | None = None
+    actions: list[dict[str, str]] | None = None
+
+
+def response_actions(result):
+    actions = [result['action']] if result.get('action') else []
+    if result.get('wants_resume'):
+        actions.append({'type': 'download_resume'})
+    return actions
 
 
 @app.get('/health')
@@ -62,7 +70,8 @@ def chat(request: ChatRequest, http_request: Request):
     enforce_rate_limit(http_request, 'chat')
     try:
         result = graph.invoke({'message': request.message, 'history': [item.model_dump() for item in request.history]})
-        return ChatResponse(answer=result['answer'], intent=result['intent'], sources=result.get('sources', []), action=result.get('action'))
+        actions = response_actions(result)
+        return ChatResponse(answer=result['answer'], intent=result['intent'], sources=result.get('sources', []), action=actions[0] if actions else None, actions=actions if len(actions) > 1 else None)
     except ProviderError as exc:
         logger.exception('Chat request failed: provider error')
         raise HTTPException(status_code=503, detail=UNAVAILABLE_MESSAGE) from exc
@@ -119,8 +128,8 @@ def stream_chat(request: StreamRequest, http_request: Request):
             store.finish(session_id, turn)
             finished = True
             publish('sources', {'sources': result.get('sources', [])})
-            if result.get('action'):
-                publish('action', result['action'])
+            for action in response_actions(result):
+                publish('action', action)
             publish('done', {'session_id': session_id, 'intent': result['intent']})
         except ProviderError:
             logger.exception('Streaming chat failed: provider error')
