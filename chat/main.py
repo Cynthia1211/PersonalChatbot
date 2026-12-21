@@ -12,7 +12,7 @@ from contact.router import router as contact_router
 
 logger = logging.getLogger('uvicorn.error')
 
-UNAVAILABLE_MESSAGE = 'The chat service is temporarily unavailable. It may have reached its usage limit. Please try again later.'
+UNAVAILABLE_MESSAGE = ProviderError.MESSAGES['unavailable']
 
 app = FastAPI(title='Personal Chatbot API')
 app.add_middleware(CORSMiddleware, allow_origins=[origin.strip() for origin in setting('ALLOWED_ORIGINS').split(',') if origin.strip()], allow_methods=['POST', 'GET'], allow_headers=['Content-Type'], expose_headers=['Retry-After'])
@@ -74,7 +74,7 @@ def chat(request: ChatRequest, http_request: Request):
         return ChatResponse(answer=result['answer'], intent=result['intent'], sources=result.get('sources', []), action=actions[0] if actions else None, actions=actions if len(actions) > 1 else None)
     except ProviderError as exc:
         logger.exception('Chat request failed: provider error')
-        raise HTTPException(status_code=503, detail=UNAVAILABLE_MESSAGE) from exc
+        raise HTTPException(status_code=503, detail=exc.user_message) from exc
     except (KnowledgeError, ValueError) as exc:
         logger.exception('Chat request failed: knowledge or validation error')
         raise HTTPException(status_code=503, detail='The chat service is temporarily unavailable. Please try again later.') from exc
@@ -131,9 +131,9 @@ def stream_chat(request: StreamRequest, http_request: Request):
             for action in response_actions(result):
                 publish('action', action)
             publish('done', {'session_id': session_id, 'intent': result['intent']})
-        except ProviderError:
+        except ProviderError as exc:
             logger.exception('Streaming chat failed: provider error')
-            publish('error', {'message': UNAVAILABLE_MESSAGE})
+            publish('error', {'message': exc.user_message})
         except Exception:
             logger.exception('Streaming chat failed')
             publish('error', {'message': 'The chat service is temporarily unavailable. Please try again later.'})
