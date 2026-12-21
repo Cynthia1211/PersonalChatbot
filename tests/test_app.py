@@ -8,6 +8,16 @@ from chat.chat_graph import build_graph
 from chat import main
 
 
+def setUpModule():
+    global _rate_limit_patch
+    _rate_limit_patch = patch('chat.main.enforce_rate_limit')
+    _rate_limit_patch.start()
+
+
+def tearDownModule():
+    _rate_limit_patch.stop()
+
+
 class FakeLLM:
     def __init__(self, route):
         self.route = route

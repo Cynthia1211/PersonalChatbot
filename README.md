@@ -155,7 +155,25 @@ Run `contact/sql/schema.sql` in the Supabase SQL Editor. Messages are private, s
 
 Set `RESEND_API_KEY`, `RESEND_FROM`, and optionally `CONTACT_NOTIFY_EMAIL` in `.env`; if the latter is empty, `CONTACT_EMAIL` is used. Verify the sender domain in Resend and use an address on that domain as `RESEND_FROM`. Without Resend configuration, messages are saved with `not_configured` and no email is sent. Keep the API key on the server.
 
-Basic anti-spam includes server validation, a honeypot, and a per-client limit of five attempts per ten minutes per process. The limit resets on restart and is not shared across workers. The client IP depends on trusted proxy configuration. Consider gateway rate limiting and, if needed, server-verified Turnstile.
+## Rate limits
+
+Both `/api/chat` and `/api/chat/stream` share the chat limit, checked before a model call. `/api/contact` is checked before saving or emailing. Defaults are configured in `.env`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CHAT_IP_PER_MINUTE` | `5` | Chat requests per IP in a rolling minute |
+| `CHAT_IP_PER_DAY` | `50` | Chat requests per IP per calendar day |
+| `CONTACT_IP_PER_10_MINUTES` | `5` | Contact attempts per IP in a rolling 10 minutes |
+| `CONTACT_IP_PER_DAY` | `10` | Contact attempts per IP per calendar day |
+| `CONTACT_GLOBAL_PER_DAY` | `100` | Total contact attempts per calendar day |
+| `RATE_LIMIT_TIMEZONE` | `America/Toronto` | Timezone used for daily reset at local midnight |
+| `RATE_LIMIT_DB_PATH` | `~/.local/share/personal-chatbot/rate_limits.sqlite3` | Persistent SQLite database path |
+
+All limits must be positive integers. There is no application-wide daily chat cap. A valid attempt that passes the limiter is counted even if the model, database, or email operation subsequently fails; rejected attempts do not consume another quota. Honeypot submissions also count as contact attempts. IP addresses are stored as SHA-256 hashes for counting, not as plaintext. Limits persist across service restarts and releases on the same host. If the database is unavailable or a setting is invalid, affected endpoints return HTTP 503 rather than bypassing the limits.
+
+On exceeding a limit, the API returns HTTP 429 with a JSON `detail` and `Retry-After` header (seconds). For the streaming endpoint this is an HTTP response before SSE begins, so the frontend must check `response.ok` before reading the stream. CORS exposes `Retry-After` to the browser. Chat and contact count separately. The limits apply by IP, so people behind the same network may share an allowance. The service trusts forwarded client IPs only from the local Caddy proxy; if the proxy or hosting topology changes, review trusted proxy settings before relying on IP limits. SQLite only coordinates processes using the same database file; independent EC2 instances need shared enforcement.
+
+The form still uses a honeypot and input validation. No CAPTCHA is required. IP limits do not prevent distributed abuse, and a bad actor may exhaust the shared daily contact quota. Consider additional gateway protection if needed.
 
 ## Tests and graph
 

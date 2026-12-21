@@ -83,29 +83,22 @@ Do not start it yet: the first deployment creates the `current` release.
 
 Create `/etc/personal-chatbot.env` as root with permissions `600`, containing the production settings from `.env.example` and your actual server-side keys. Use `KNOWLEDGE_BACKEND=supabase`, since the private local `knowledge_sources/data/` directory is not in Git. Include your website origin in `ALLOWED_ORIGINS`, for example `https://www.yuezhang.site`. Do not place this file in Git, in the archive, or in the web root. Never paste its contents into GitHub logs or chat.
 
-One option is to copy your existing local `.env` over SSH and then edit the production values. From your computer, in the repository directory:
+To synchronize the server configuration from your computer, set these local-only values in the project `.env`:
 
-```bash
-ssh -i /path/to/ec2-admin.pem ec2-user@EC2_PUBLIC_IP 'umask 077; cat > ~/personal-chatbot.env' < .env
-```
+- `DEPLOY_EC2_HOST`: the EC2 public IP or hostname.
+- `DEPLOY_EC2_USER`: the EC2 administrator user, typically `ec2-user`.
+- `DEPLOY_EC2_SSH_KEY`: the local path to the EC2 administrator private key; `~` is supported.
+- `DEPLOY_EC2_HOST_KEY_SHA256`: the independently verified SSH host-key fingerprint.
 
-On EC2:
-
-```bash
-sudo install -o root -g root -m 600 ~/personal-chatbot.env /etc/personal-chatbot.env
-rm -f ~/personal-chatbot.env
-sudo nano /etc/personal-chatbot.env
-```
-
-Systemd reads this file at service startup; after changing it, run `sudo systemctl restart personal-chatbot.service` (this resets in-memory chat sessions).
-
-To manually replace the server environment with your local `.env`, run this from the project directory on your own computer:
+Create the project `.venv` and install `requirements.txt`, then run:
 
 ```bash
 bash deploy/sync-env.sh
 ```
 
-The script displays the destination and asks for confirmation. It verifies the server's pinned SSH host-key fingerprint, transfers the file over SSH, installs it as root-only, restarts the service, and checks `/health`. On a failed restart or health check it attempts to restore the previous environment. It replaces the complete server file, so keep production values such as `KNOWLEDGE_BACKEND=supabase` and the production `ALLOWED_ORIGINS` in the local `.env`. This check confirms only that the service is running; it does not validate Gemini, Supabase, or Resend credentials. The restart clears in-memory sessions. The script is not run automatically by GitHub Actions. If your instance, key, or IP changes, update the variables and independently verify the new host fingerprint at the top of the script.
+The script reads these settings from `.env`, checks the pinned server fingerprint, and asks for confirmation. It excludes `DEPLOY_` variables from the file sent to EC2, installs the remaining settings as root-only, restarts the service, and checks `/health`. On a failed restart or health check it attempts to restore the previous environment. It replaces the complete server file, so keep production values such as `KNOWLEDGE_BACKEND=supabase` and production `ALLOWED_ORIGINS` in the local `.env`. The health check confirms only that the service is running; it does not validate Gemini, Supabase, or Resend credentials. Restarting clears in-memory sessions. The script is manual and is not run by GitHub Actions. Rate-limit settings are applied after synchronization and restart; keep `RATE_LIMIT_DB_PATH` in a persistent directory writable by `chatdeploy`.
+
+If the EC2 IP changes, update `DEPLOY_EC2_HOST` and the DNS record. If the server is replaced and its SSH host key changes, independently verify its new fingerprint before updating `DEPLOY_EC2_HOST_KEY_SHA256`. GitHub Actions does not read your local `.env`; its SSM instance ID, region and OIDC role are configured separately in `.github/workflows/deploy-ec2.yml`.
 
 
 ## 4. Configure HTTPS
@@ -143,7 +136,7 @@ Set the frontend endpoint to `https://api.yuezhang.site/api/chat/stream`, and us
 
 ## Limitations
 
-- Chat history lives in one process and is lost on restart/deploy; run a single worker. The app's in-memory contact rate limit also resets on restart. For production-grade continuity or multiple workers, use shared storage and gateway rate limiting.
+- Chat history lives in one process and is lost on restart/deploy; run a single worker. Chat and contact rate limits persist in the configured SQLite file in the service user's home directory. Multiple instances need shared rate-limit enforcement.
 - GitHub Actions `/health` deployment check does not test external dependencies or guarantee semantic correctness. No zero-downtime deployment is provided.
 - The workflow installs unpinned dependencies on GitHub and EC2 at different times; exact transitive versions may differ. Add a lock file for reproducible releases.
 - OIDC and SSM must be configured before this workflow can deploy; the EC2 instance must remain registered as an SSM managed node. Changing the GitHub repository visibility to private requires another artifact source.

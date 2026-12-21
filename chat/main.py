@@ -1,10 +1,11 @@
 import logging
 from typing import Literal
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .config import setting
 from .gemini import Gemini, ProviderError
+from .rate_limit import enforce_rate_limit
 from .chat_graph import build_graph
 from knowledge_sources.knowledge import KnowledgeError
 from contact.router import router as contact_router
@@ -14,7 +15,7 @@ logger = logging.getLogger('uvicorn.error')
 UNAVAILABLE_MESSAGE = 'The chat service is temporarily unavailable. It may have reached its usage limit. Please try again later.'
 
 app = FastAPI(title='Personal Chatbot API')
-app.add_middleware(CORSMiddleware, allow_origins=[origin.strip() for origin in setting('ALLOWED_ORIGINS').split(',') if origin.strip()], allow_methods=['POST', 'GET'], allow_headers=['Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=[origin.strip() for origin in setting('ALLOWED_ORIGINS').split(',') if origin.strip()], allow_methods=['POST', 'GET'], allow_headers=['Content-Type'], expose_headers=['Retry-After'])
 app.include_router(contact_router)
 graph = build_graph(Gemini())
 
@@ -57,7 +58,8 @@ def health():
 
 
 @app.post('/api/chat', response_model=ChatResponse, response_model_exclude_none=True)
-def chat(request: ChatRequest):
+def chat(request: ChatRequest, http_request: Request):
+    enforce_rate_limit(http_request, 'chat')
     try:
         result = graph.invoke({'message': request.message, 'history': [item.model_dump() for item in request.history]})
         return ChatResponse(answer=result['answer'], intent=result['intent'], sources=result.get('sources', []), action=result.get('action'))
@@ -83,13 +85,14 @@ class StreamRequest(BaseModel):
 
 
 @app.post('/api/chat/stream')
-def stream_chat(request: StreamRequest):
+def stream_chat(request: StreamRequest, http_request: Request):
     import json
     import queue
     import threading
     from fastapi.responses import StreamingResponse
     from .session_store import store
 
+    enforce_rate_limit(http_request, 'chat')
     try:
         session_id, turns = store.begin(request.session_id)
     except KeyError as exc:

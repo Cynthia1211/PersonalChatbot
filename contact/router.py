@@ -1,10 +1,8 @@
 import logging
-import threading
-import time
-from collections import deque
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from knowledge_sources.supabase import DatabaseError
+from chat.rate_limit import enforce_rate_limit
 from .storage import save_message, update_notification
 from .notification import send_notification
 
@@ -46,35 +44,9 @@ class ContactRequest(BaseModel):
         return value
 
 
-class LocalRateLimit:
-    def __init__(self, limit=5, window=600):
-        self.limit, self.window = limit, window
-        self.lock = threading.Lock()
-        self.clients = {}
-
-    def allow(self, client):
-        now = time.monotonic()
-        with self.lock:
-            for key in list(self.clients):
-                while self.clients[key] and self.clients[key][0] <= now - self.window:
-                    self.clients[key].popleft()
-                if not self.clients[key]:
-                    del self.clients[key]
-            bucket = self.clients.setdefault(client, deque())
-            if len(bucket) >= self.limit:
-                return False
-            bucket.append(now)
-            return True
-
-
-limiter = LocalRateLimit()
-
-
 @router.post('/api/contact', status_code=201)
 def submit_contact(payload: ContactRequest, request: Request):
-    client = request.client.host if request.client else 'unknown'
-    if not limiter.allow(client):
-        raise HTTPException(status_code=429, detail='Too many messages. Please try again later.')
+    enforce_rate_limit(request, 'contact')
     if payload.website:
         # Treat likely bot submissions as received without saving or sending.
         return {'status': 'received'}

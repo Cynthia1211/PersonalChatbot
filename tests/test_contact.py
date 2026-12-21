@@ -3,7 +3,6 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from chat import main
 from chat.chat_graph import build_graph
-from contact.router import LocalRateLimit
 from knowledge_sources.supabase import DatabaseError
 
 
@@ -18,9 +17,10 @@ class ContactLLM:
 class ContactTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(main.app)
-        self.rate = patch('contact.router.limiter', LocalRateLimit(limit=100))
-        self.rate.start()
-        self.addCleanup(self.rate.stop)
+        for target in ('contact.router.enforce_rate_limit', 'chat.main.enforce_rate_limit'):
+            rate = patch(target)
+            rate.start()
+            self.addCleanup(rate.stop)
 
     def test_contact_intent_emits_action_but_never_sends(self):
         with patch.object(main, 'graph', build_graph(ContactLLM())), patch('contact.router.send_notification') as send:
@@ -51,14 +51,10 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         send.assert_not_called()
 
-    def test_honeypot_and_limit(self):
+    def test_honeypot(self):
         with patch('contact.router.save_message') as save:
             self.assertEqual(self.client.post('/api/contact', json={'name': 'Alex', 'message': 'hello', 'website': 'spam'}).status_code, 201)
             save.assert_not_called()
-        limiter = LocalRateLimit(limit=1)
-        self.assertTrue(limiter.allow('client'))
-        self.assertFalse(limiter.allow('client'))
-        self.assertTrue(limiter.allow('another'))
 
     def test_validation(self):
         self.assertEqual(self.client.post('/api/contact', json={'name': 'Alex', 'message': '  '}).status_code, 422)

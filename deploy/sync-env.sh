@@ -2,21 +2,27 @@
 # Run manually from your own computer. This replaces the server's environment file.
 set -Eeuo pipefail
 
-EC2_HOST="18.191.110.86"
-EC2_USER="ec2-user"
-SSH_KEY="$HOME/Downloads/personal-chatbot-yuepage.pem"
-SERVER_HOST_KEY_SHA256="SHA256:YpXVUa21ANODzges028khZufsjfEvLOcbjUR8pccbEU"
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/.env"
+PYTHON="$PROJECT_ROOT/.venv/bin/python"
 
 [[ -s "$ENV_FILE" ]] || { echo 'The local .env is missing or empty.' >&2; exit 1; }
+[[ -x "$PYTHON" ]] || { echo 'Create the project .venv and install requirements first.' >&2; exit 1; }
+umask 077
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/personal-chatbot-sync.XXXXXXXX")
+trap 'rm -rf "$work_dir"' EXIT
+"$PYTHON" "$PROJECT_ROOT/deploy/env_file.py" config "$ENV_FILE" > "$work_dir/config"
+{
+  IFS= read -r EC2_HOST
+  IFS= read -r EC2_USER
+  IFS= read -r SSH_KEY
+  IFS= read -r SERVER_HOST_KEY_SHA256
+} < "$work_dir/config"
 [[ -r "$SSH_KEY" ]] || { echo 'The EC2 SSH private key is missing or unreadable.' >&2; exit 1; }
 [[ "$EC2_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo 'Invalid EC2 host.' >&2; exit 1; }
 [[ "$EC2_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo 'Invalid EC2 user.' >&2; exit 1; }
 
-umask 077
-known_hosts=$(mktemp "${TMPDIR:-/tmp}/personal-chatbot-host.XXXXXXXX")
-trap 'rm -f "$known_hosts"' EXIT
+known_hosts="$work_dir/known_hosts"
 ssh-keyscan -T 10 -t ed25519 "$EC2_HOST" > "$known_hosts" 2>/dev/null || { echo 'Could not retrieve the server host key.' >&2; exit 1; }
 fingerprint=$(ssh-keygen -lf "$known_hosts" | awk 'NR == 1 {print $2}')
 [[ "$fingerprint" == "$SERVER_HOST_KEY_SHA256" ]] || { echo 'Server host key does not match; refusing to upload .env.' >&2; exit 1; }
@@ -67,7 +73,8 @@ done
 echo 'Environment updated and service is healthy.'
 REMOTE
 )
+"$PYTHON" "$PROJECT_ROOT/deploy/env_file.py" server "$ENV_FILE" "$work_dir/server.env"
 printf -v quoted_script '%q' "$remote_script"
 ssh -T -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o UserKnownHostsFile="$known_hosts" -o ConnectTimeout=15 \
-  "$EC2_USER@$EC2_HOST" "sudo -n bash -c $quoted_script" < "$ENV_FILE"
+  "$EC2_USER@$EC2_HOST" "sudo -n bash -c $quoted_script" < "$work_dir/server.env"
