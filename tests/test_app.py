@@ -24,9 +24,12 @@ class FakeLLM:
         self.route = route
         self.calls = []
 
-    def generate(self, prompt, instruction, *, purpose='answer'):
+    def generate(self, prompt, instruction, *, purpose='answer', tools=None):
         self.calls.append((prompt, instruction))
-        return json.dumps({'intent': self.route, 'wants_resume': False}) if purpose == 'routing' else 'Test answer'
+        if tools is not None:
+            name = {'personal': 'search_knowledge', 'contact': 'get_contact_options', 'general': None}.get(self.route, 'invalid')
+            return [{'type': 'function_call', 'name': name, 'arguments': {}}] if name else []
+        return 'Test answer'
 
 
 class GraphTests(unittest.TestCase):
@@ -117,9 +120,9 @@ class StreamTests(unittest.TestCase):
         import json
         from chat.session_store import SessionStore
         class StreamLLM(FakeLLM):
-            def generate(self, prompt, instruction, *, purpose='answer'):
+            def generate(self, prompt, instruction, *, purpose='answer', tools=None):
                 self.calls.append((prompt, instruction))
-                return json.dumps({'intent': 'general', 'wants_resume': False})
+                return []
             def stream_answer(self, prompt, instruction, on_delta):
                 self.calls.append((prompt, instruction))
                 on_delta('Hello ')

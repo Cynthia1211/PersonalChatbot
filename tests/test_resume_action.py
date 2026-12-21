@@ -5,21 +5,24 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from chat import main
 from chat.chat_graph import build_graph
-from chat.intent_router import classify
 from chat.session_store import SessionStore
 
 
 class ResumeLLM:
-    def __init__(self, intent, wants_resume):
+    def __init__(self, intent, include_resume):
         self.intent = intent
-        self.wants_resume = wants_resume
+        self.include_resume = include_resume
         self.routing_prompts = []
         self.answer_instructions = []
 
-    def generate(self, prompt, instruction, *, purpose='answer'):
-        if purpose == 'routing':
+    def generate(self, prompt, instruction, *, purpose='answer', tools=None):
+        if tools is not None:
             self.routing_prompts.append(prompt)
-            return json.dumps({'intent': self.intent, 'wants_resume': self.wants_resume})
+            names = []
+            if self.intent == 'personal': names.append('search_knowledge')
+            if self.intent == 'contact': names.append('get_contact_options')
+            if self.include_resume: names.append('get_resume')
+            return [{'type': 'function_call', 'name': name, 'arguments': {}} for name in names]
         self.answer_instructions.append(instruction)
         return 'Test answer.'
 
@@ -91,14 +94,6 @@ class ResumeActionTests(unittest.TestCase):
         self.assertIn('event: action\ndata: {"type": "download_resume"}', response.text)
         self.assertIn('Can I see her resume?', llm.routing_prompts[0])
 
-    def test_router_accepts_json_and_rejects_invalid_flags(self):
-        class Model:
-            def __init__(self, output): self.output = output
-            def generate(self, prompt, instruction, *, purpose): return self.output
-        self.assertEqual(classify(Model('```json\n{"intent":"general","wants_resume":true}\n```'), 'CV?', []), {'intent': 'general', 'wants_resume': True})
-        for output in ['{"intent":"general","wants_resume":"true"}', '{"intent":"general"}', 'personal', '[]', '{"intent":"wrong","wants_resume":true}']:
-            with self.subTest(output=output), self.assertRaises(ValueError):
-                classify(Model(output), 'Hello', [])
 
 
 if __name__ == '__main__':
